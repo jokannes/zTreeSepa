@@ -9,8 +9,8 @@ zTree payment file to SEPA XML converter
 
 
 # Version info
-version = "0.10.1"
-version_date = "26 November 2026"
+version = "0.11.0"
+version_date = "4 December 2026"
 github_link = "https://github.com/jokannes/zTreeSepa"
 
 
@@ -28,7 +28,7 @@ from sepaxml import SepaTransfer
 
 
 # Import own functions
-from utils import NoUmlauts, SepaClean, DecodeFile
+from utils import NoUmlauts, SepaClean, DecodeFile, BuildAddress, FormatAddress
 from settings import LoadSettings, SaveSettings, DEFAULT_SCHEMA, SUPPORTED_SCHEMAS
 from pdf import MakePDF
 from parse import ParseFile
@@ -76,7 +76,7 @@ def ImportFile(payer_name, payer_iban, payer_bic, currency, reference, reference
 
     try:
         raw_file = DecodeFile(file_path)
-        rows = ParseFile(raw_file)
+        rows = ParseFile(raw_file, require_address=structured_address)
 
         if not rows:
             messagebox.showwarning("No Valid Payments", "No valid payment entries were found.")
@@ -91,7 +91,8 @@ def ImportFile(payer_name, payer_iban, payer_bic, currency, reference, reference
             # "domestic": True, # This seems to be required in CH (but ZKB accepts it without?), not sure if adding this will break things in DE
             "currency": currency,
             "reference": SepaClean(reference),
-            "experiment": experiment
+            "experiment": experiment,
+            "structured_address": structured_address
         })
     except Exception as e:
         messagebox.showerror("Error", str(e))
@@ -364,11 +365,54 @@ def InitiatingPartyDialog(parent):
     CenterOverParent(dialog, parent)
     parent.wait_window(dialog)
 
+
+# Settings > Structured addresses: when set, every payee needs a structured postal address, which is written into the SEPA XML file. Saved to settings.json ("require_structured_address") and applied to payment files imported afterwards.
+def StructuredAddressDialog(parent):
+    dialog = tk.Toplevel(parent)
+    dialog.title("Structured addresses")
+    dialog.transient(parent)
+    dialog.resizable(False, False)
+    dialog.grab_set()
+
+    SettingsWarningLabel(dialog).grid(row=0, column=0, sticky="w", padx=16, pady=(14, 10))
+
+    require_var = tk.BooleanVar(value=structured_address)
+    tk.Checkbutton(dialog, text="Require structured addresses", variable=require_var).grid(row=1, column=0, sticky="w", padx=12)
+
+    tk.Label(dialog, text="If set, the payment file contains the postal address of each payee (street, "
+                          "building number, post code, town and country), as required by the Swiss Payment "
+                          "Standards. Addresses are read from payment files of zTree 6 v80 or later. Payees "
+                          "with an incomplete address or an unknown country are discarded on import.",
+             fg="gray", wraplength="4.5i", justify="left").grid(row=2, column=0, sticky="w", padx=16, pady=(4, 0))
+
+    def on_ok():
+        global structured_address
+        new_value = require_var.get()
+        if new_value != structured_address:
+            # Save a copy first and only apply it once writing succeeded
+            updated = dict(settings, require_structured_address=new_value)
+            if not SaveSettings(settings_file, updated):
+                return
+            settings.update(updated)
+            structured_address = new_value
+        dialog.destroy()
+
+    btn_frame = tk.Frame(dialog)
+    btn_frame.grid(row=3, column=0, pady=12)
+    tk.Button(btn_frame, text="OK", width=10, command=on_ok).grid(row=0, column=0, padx=6)
+    tk.Button(btn_frame, text="Cancel", width=10, command=dialog.destroy).grid(row=0, column=1, padx=6)
+
+    CenterOverParent(dialog, parent)
+    parent.wait_window(dialog)
+
 # Set up the file viewer for after a .pay file has been opened
 def FileView(data_rows, config):
+    with_address = config.get("structured_address", False)
+    columns = ("Index", "Name", "Address", "IBAN", "BIC", "Amount") if with_address else ("Index", "Name", "IBAN", "BIC", "Amount")
+
     preview_window = tk.Toplevel(root)
     preview_window.title("Payment Preview")
-    preview_window.geometry("800x400")
+    preview_window.geometry("1100x400" if with_address else "800x400")
 
     tree_frame = tk.Frame(preview_window)
     tree_frame.pack(fill="both", expand=True, pady=10)
@@ -380,7 +424,7 @@ def FileView(data_rows, config):
     # Treeview widget
     tree = ttk.Treeview(
         tree_frame,
-        columns=("Index", "Name", "IBAN", "BIC", "Amount"),
+        columns=columns,
         show="headings",
         yscrollcommand=tree_scroll_y.set,
         xscrollcommand=tree_scroll_x.set
@@ -395,14 +439,22 @@ def FileView(data_rows, config):
     tree.pack(side="left", fill="both", expand=True)
     
     # Column headings and widths
-    for col in ("Index", "Name", "IBAN", "BIC", "Amount"):
+    for col in columns:
         tree.heading(col, text = col)
         anchor = "e" if col == "Amount" else "w"
-        width = 60 if col in ("Index", "Amount") else 180
+        width = 60 if col in ("Index", "Amount") else 300 if col == "Address" else 180
         tree.column(col, width=width, anchor=anchor)
 
-    for idx, row in enumerate(data_rows, 1):
-        tree.insert("", "end", values=(idx, row["name"], row["iban"], row.get("bic") or "", f"{row['amount']:.2f}"))
+    # Clear and re-insert all rows with index
+    def refresh_tree():
+        for item in tree.get_children():
+            tree.delete(item)
+        for idx, row in enumerate(data_rows, 1):
+            values = {"Index": idx, "Name": row["name"], "Address": FormatAddress(row.get("address")),
+                      "IBAN": row["iban"], "BIC": row.get("bic") or "", "Amount": f"{row['amount']:.2f}"}
+            tree.insert("", "end", values=[values[col] for col in columns])
+
+    refresh_tree()
 
     def profit_masschange():
         def apply_profit_masschange():
@@ -415,11 +467,7 @@ def FileView(data_rows, config):
             for row in data_rows:
                 row["amount"] += delta
 
-            for item in tree.get_children():
-                tree.delete(item)
-            for idx, row in enumerate(data_rows, 1):
-                tree.insert("", "end", values=(idx, row["name"], row["iban"], row.get("bic") or "", f"{row['amount']:.2f}"))
-
+            refresh_tree()
             add_window.destroy()
 
         add_window = tk.Toplevel(preview_window)
@@ -447,16 +495,18 @@ def FileView(data_rows, config):
                 return
 
             bic = IBAN(iban_raw).bic
-            data_rows.append({"name": name, "iban": iban_raw, "bic": bic, "amount": amount})
+            entry = {"name": name, "iban": iban_raw, "bic": bic, "amount": amount}
+
+            if with_address:
+                address, _, error = BuildAddress({key: widget.get() for key, widget in address_entries.items()})
+                if error:
+                    messagebox.showwarning("Invalid Address", f"Please check the address: {error}.", parent=add_window)
+                    return
+                entry["address"] = address
+
+            data_rows.append(entry)
             data_rows.sort(key=lambda r: r["name"].lower())
-            
-            # Clear and re-insert all rows with index
-            for row in tree.get_children():
-                tree.delete(row)
-            
-            for idx, row in enumerate(data_rows, 1):
-                tree.insert("", "end", values=(idx, row["name"], row["iban"], row.get("bic") or "", f"{row['amount']:.2f}"))
-            
+            refresh_tree()
             add_window.destroy()
 
         add_window = tk.Toplevel(preview_window)
@@ -478,9 +528,25 @@ def FileView(data_rows, config):
         surplus_amount.grid(row=2, column=1, padx=10, pady=5)
         
         name_placeholder.grid(row=0, column=2, sticky="w", padx=(5,10))
-        amount_placeholder.grid(row=2, column=2, sticky="w", padx=(5,10))        
+        amount_placeholder.grid(row=2, column=2, sticky="w", padx=(5,10))
 
-        tk.Button(add_window, text = "Add", command = save_surplus_participant).grid(row=3, column=0, columnspan=2, pady=10)
+        # Address fields, only when structured addresses are required
+        address_entries = {}
+        if with_address:
+            address_fields = [
+                ("Street:", "street_name", ""),
+                ("Building number:", "building_number", ""),
+                ("Post code:", "postcode", ""),
+                ("Town:", "town", ""),
+                ("Country:", "country", "e.g. Deutschland or DE"),
+            ]
+            for i, (label, key, hint) in enumerate(address_fields, start=3):
+                tk.Label(add_window, text = label).grid(row=i, column=0, sticky="e")
+                address_entries[key] = tk.Entry(add_window, width=40)
+                address_entries[key].grid(row=i, column=1, padx=10, pady=5)
+                tk.Label(add_window, text = hint, fg="gray", anchor="w", justify="left").grid(row=i, column=2, sticky="w", padx=(5,10))
+
+        tk.Button(add_window, text = "Add", command = save_surplus_participant).grid(row=3 + len(address_entries), column=0, columnspan=2, pady=10)
 
     def confirm_and_generate():
         try:
@@ -518,6 +584,8 @@ def FileView(data_rows, config):
                     # for "" which fails schema validation, but skips it when absent
                     if row.get("bic"):
                         payment["BIC"] = row["bic"]
+                    if with_address:
+                        payment["address"] = row["address"]
                     sepa.add_payment(payment)
                 except Exception as e:
                     raise Exception(f"Error in row {idx} ({row['name']} - {row['iban']}): {e}")
@@ -646,6 +714,7 @@ menubar.add_cascade(label = "File", menu = file_menu)
 settings_menu = tk.Menu(menubar, tearoff = 0)
 settings_menu.add_command(label = "Payment format", command = lambda: PaymentFormatDialog(root))
 settings_menu.add_command(label = "Initiating party", command = lambda: InitiatingPartyDialog(root))
+settings_menu.add_command(label = "Structured addresses", command = lambda: StructuredAddressDialog(root))
 menubar.add_cascade(label = "Settings", menu = settings_menu)
 
 
@@ -681,6 +750,7 @@ payer_iban = settings.get("payer_iban", "")
 payer_bic = settings.get("payer_bic", "")
 currency = settings.get("currency", "EUR")
 schema = settings.get("default_schema") or DEFAULT_SCHEMA
+structured_address = bool(settings.get("require_structured_address", False))
                     
 payer_name_label = tk.Label(frame_settings, text = payer_name, width=60, anchor="w")
 payer_iban_label = tk.Label(frame_settings, text = payer_iban, width=60, anchor="w")

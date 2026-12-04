@@ -1,5 +1,6 @@
 schwifty
-sepaxml
+pycountry
+sepaxml>=2.7.0
 text-unidecode
 reportlab
 pyzipper

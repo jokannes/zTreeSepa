@@ -14,11 +14,15 @@ You can either build the tool yourself using Python or you can download the .exe
 
 ## How to get a payment file from zTree
 
-For detailed information, please refer to the zTree manual. In short, after your treatment(s), you should run a questionnaire with an address form in it, where you collect the full name of your participants, as well as their IBAN in the address field. After the conclusion of the questionnaire, the payment files are automatically created.
+For detailed information, please refer to the zTree manual. In short, after your treatment(s), you should run a questionnaire with an address form in it, where you collect the full name of your participants, as well as their IBAN. From zTree 6 v80 onwards, the address form has a dedicated IBAN field and can also collect the participants' postal addresses (street, house number, zip code, town and country). In older versions, collect the IBAN in the address field. zTreeSepa detects automatically which of these layouts a payment file uses. After the conclusion of the questionnaire, the payment files are automatically created.
 
 ## Setting the initiating party
 
 You can set your institution's banking details (name, IBAN, BIC and currency) under Settings > Initiating party. When you first run zTreeSepa, the details are filled with testing data. The account you set here will be the debitor account of the payment. If you leave the BIC empty, it is looked up automatically from the IBAN. Specify the currency with the three-letter code according to the ISO 4217 standard. In zTreeSepa, you set the payment reference, which will be the same for each individual transaction. Specify the experiment name for documentation reasons. Your institution details are saved permanently in the settings.json in the same directory as the .exe (or .py script, depending on how you run it), so that you don't have to re-enter them each time you use the tool. You can still edit settings.json manually if you prefer.
+
+## Structured addresses
+
+Some banks require the postal address of each payee, e.g. Swiss banks under the Swiss Payment Standards (SIX) from 14 November 2026. If you turn on Settings > Structured addresses, zTreeSepa writes each payee's address into the SEPA XML file as a structured address (street, building number, post code, town and country, the latter as a two-letter ISO country code). This only works with payment files from zTree 6 v80 or later in which the address form collected the addresses. All five fields are mandatory: payees with an empty field, or with a country that can't be recognised, are discarded on import and listed in a warning (you can add them again as surplus participants, where you then also enter the address). Apart from the country, the fields are not checked for correctness, so check the addresses in the preview. With the setting turned off (default), addresses are ignored and the payment file is the same as in previous versions.
 
 ## Importing the payment file and adding surplus participants
 
@@ -30,7 +34,7 @@ Once the SEPA file has been generated, you can directly transfer it to your bank
 
 # Capabilities \& Limitations
 
-The tool supports payment files from zTree versions 4, 5 and 6. Other versions may work too, but I haven't tested them. The tool contains an automatic BIC (bank identifier code) lookup, so that your lab subjects don't need to input the BIC separately. It also contains an IBAN validation to ensure there are no erroneous IBAN entries.
+The tool supports payment files from zTree versions 4, 5 and 6 (including the address form of zTree 6 v80 and later with its dedicated IBAN field). Other versions may work too, but I haven't tested them. The tool contains an automatic BIC (bank identifier code) lookup, so that your lab subjects don't need to input the BIC separately. It also contains an IBAN validation to ensure there are no erroneous IBAN entries.
 
 
 

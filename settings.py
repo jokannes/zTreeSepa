@@ -20,7 +20,8 @@ def LoadSettings(SETTINGS_FILE):
         "placeholder_reference": "e.g., Lab Payment 10 July 2025 - 10am",
         "placeholder_experiment": "e.g., Study A - Session 1",
         "default_amount": 5.00,
-        "default_schema": DEFAULT_SCHEMA
+        "default_schema": DEFAULT_SCHEMA,
+        "require_structured_address": False
     }
 
     if not os.path.exists(SETTINGS_FILE):
